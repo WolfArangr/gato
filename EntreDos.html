@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EntreDos — compartir carpetas</title>
+<style>
+:root{color-scheme:dark;--bg:#10151d;--panel:#192330;--line:#2c3b4c;--text:#edf3fa;--muted:#9aabba;--accent:#69b7ff;--green:#76d6a0}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#1b2c40 0,#10151d 55%);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;place-items:center;padding:24px}
+main{width:min(680px,100%)}
+header{text-align:center;margin:0 0 24px}
+.logo{font-size:30px;font-weight:800;letter-spacing:.08em}
+header p{color:var(--muted);margin:4px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px;min-width:0}
+h2{font-size:18px;margin:0 0 8px}
+.desc{color:var(--muted);font-size:14px;min-height:42px;margin:0 0 16px}
+button,.button{border:0;border-radius:11px;background:var(--accent);color:#071522;font-weight:750;font-size:15px;padding:12px 16px;cursor:pointer;width:100%;display:inline-flex;justify-content:center;align-items:center;min-height:46px}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.secondary{background:#2b3b4d;color:var(--text)}
+input[type=text]{width:100%;background:#0e151e;border:1px solid var(--line);border-radius:10px;padding:13px;color:var(--text);font:inherit;text-align:center;letter-spacing:.13em;font-size:20px;margin:8px 0 12px}
+input[type=file]{display:none}
+.filebox{border:1px dashed #48617a;border-radius:12px;padding:14px;text-align:center;color:var(--muted);font-size:14px;margin:12px 0;min-height:78px;display:grid;place-items:center;overflow-wrap:anywhere}
+#picked{color:var(--text)}
+.status{background:#0e151e;border:1px solid var(--line);border-radius:13px;padding:16px;margin-top:16px}
+.statusline{display:flex;justify-content:space-between;gap:12px;align-items:center}
+#state{font-weight:650}
+#detail{color:var(--muted);font-size:13px;margin-top:5px;overflow-wrap:anywhere}
+progress{width:100%;height:10px;margin-top:13px;accent-color:var(--green)}
+.small{color:var(--muted);font-size:12px;margin:14px 2px 0}
+.code{font-size:25px;letter-spacing:.18em;font-weight:800;color:var(--green);text-align:center;margin:10px 0}
+.hidden{display:none!important}
+@media(max-width:600px){body{padding:16px}.grid{grid-template-columns:1fr}.desc{min-height:0}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="logo">ENTREDOS</div>
+  <p>Una carpeta. Dos personas. Transferencia directa.</p>
+</header>
+
+<div class="grid">
+  <section>
+    <h2>Enviar una carpeta</h2>
+    <p class="desc">Selecciona la carpeta que quieres compartir. Se conservarán sus subcarpetas.</p>
+    <label class="button" for="folder">Elegir carpeta</label>
+    <input id="folder" type="file" webkitdirectory directory multiple>
+    <div class="filebox" id="picked">Todavía no has elegido ninguna carpeta.</div>
+    <button id="create" disabled>Crear código para mi amigo</button>
+    <div id="shareBox" class="hidden">
+      <div class="code" id="myCode"></div>
+      <button class="secondary" id="copy">Copiar código</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Recibir una carpeta</h2>
+    <p class="desc">Elige dónde guardarla e introduce el código que te han enviado.</p>
+    <button class="secondary" id="dest">Elegir dónde guardar</button>
+    <div class="filebox" id="destLabel">No has elegido una carpeta de destino.</div>
+    <input id="roomCode" type="text" inputmode="numeric" maxlength="8" placeholder="CÓDIGO DE 8 CIFRAS">
+    <button id="join">Conectar y recibir</button>
+  </section>
+</div>
+
+<div class="status">
+  <div class="statusline"><span id="state">Listo para empezar.</span><span id="percent">0%</span></div>
+  <div id="detail">Comparte el código únicamente con la persona que vaya a recibir la carpeta.</div>
+  <progress id="bar" max="100" value="0"></progress>
+</div>
+<p class="small">La transferencia viaja cifrada entre los dos navegadores. Se necesita conexión a Internet para encontrarse; los archivos no se almacenan en la nube. Recomendado: Chrome o Edge actualizado.</p>
+</main>
+
+<script type="module">
+import { joinRoom } from 'https://esm.run/trystero';
+
+const $ = id => document.getElementById(id);
+const APP_ID = 'com.entredos.folder-share.v1';
+const MAX_FILE = 1024 * 1024 * 1024; // 1 GiB per file
+let selectedFiles = [];
+let destination = null;
+let room = null;
+let transferAction = null;
+let connectedPeer = null;
+let role = null;
+let sending = false;
+let receivedCount = 0;
+let totalCount = 0;
+
+function status(main, detail='') {
+  $('state').textContent = main;
+  $('detail').textContent = detail;
+}
+function progress(value, label) {
+  const p = Math.max(0, Math.min(100, value));
+  $('bar').value = p;
+  $('percent').textContent = `${Math.round(p)}%`;
+  if (label) $('detail').textContent = label;
+}
+function code() { return String(Math.floor(10000000 + Math.random() * 90000000)); }
+
+$('folder').addEventListener('change', () => {
+  selectedFiles = Array.from($('folder').files || []);
+  const total = selectedFiles.reduce((n,f)=>n+f.size,0);
+  $('picked').textContent = selectedFiles.length
+    ? `${selectedFiles.length} archivos · ${formatSize(total)}`
+    : 'Todavía no has elegido ninguna carpeta.';
+  $('create').disabled = selectedFiles.length === 0;
+});
+function formatSize(n) {
+  const units=['B','KB','MB','GB','TB']; let i=0;
+  while(n>=1024 && i<units.length-1){n/=1024;i++}
+  return `${n.toFixed(1)} ${units[i]}`;
+}
+
+$('dest').addEventListener('click', async () => {
+  try {
+    if (!window.showDirectoryPicker) throw new Error('Tu navegador no permite elegir una carpeta de destino. Usa Chrome o Edge actualizado.');
+    destination = await window.showDirectoryPicker({mode:'readwrite'});
+    $('destLabel').textContent = `Destino: ${destination.name}`;
+    status('Carpeta de destino preparada.');
+  } catch(e) {
+    if (e.name !== 'AbortError') status('No se pudo elegir la carpeta.', e.message);
+  }
+});
+
+function setupRoom(roomId, asRole) {
+  if (room) { try { room.leave(); } catch {} }
+  role = asRole;
+  connectedPeer = null;
+  const secret = roomId;
+  room = joinRoom({appId:APP_ID, password:secret, maxReceiveBytes:MAX_FILE}, roomId);
+  transferAction = room.makeAction('folder-file');
+
+  room.onPeerJoin = peerId => {
+    connectedPeer = peerId;
+    status('¡Conectado!', asRole === 'sender' ? 'Tu amigo está conectado. Ya puedes enviar la carpeta.' : 'Conexión establecida. Esperando los archivos…');
+    if (asRole === 'sender') $('sendNow').disabled = false;
+  };
+  room.onPeerLeave = () => {
+    connectedPeer = null;
+    status('La otra persona se ha desconectado.');
+  };
+  room.onError?.(err => status('Problema de conexión.', err.message || 'Comprueba el código y vuelve a intentarlo.'));
+
+  transferAction.onReceive(({byteLength, metadata}) => {
+    if (asRole !== 'receiver' || !destination) return false;
+    if (!metadata || typeof metadata.path !== 'string' || byteLength > MAX_FILE) return false;
+    return true;
+  });
+  transferAction.onReceiveProgress((p, {metadata}) => {
+    progress(p * 100, `Recibiendo ${metadata?.path || 'archivo'}…`);
+  });
+  transferAction.onMessage(async (bytes, {metadata}) => {
+    try {
+      if (!destination || !metadata?.path) throw new Error('No se ha seleccionado destino o la ruta no es válida.');
+      const parts = metadata.path.replaceAll('\\\\','/').split('/').filter(p => p && p !== '.' && p !== '..');
+      if (!parts.length) throw new Error('Nombre de archivo no válido.');
+      let dir = destination;
+      for (const part of parts.slice(0,-1)) dir = await dir.getDirectoryHandle(part, {create:true});
+      const fileHandle = await dir.getFileHandle(parts.at(-1), {create:true});
+      const writable = await fileHandle.createWritable();
+      await writable.write(bytes);
+      await writable.close();
+      receivedCount++;
+      const pct = totalCount ? receivedCount/totalCount*100 : 100;
+      progress(pct, `Recibido ${receivedCount} de ${totalCount}: ${metadata.path}`);
+      if (receivedCount >= totalCount) status('¡Carpeta recibida!', `${receivedCount} archivos guardados en ${destination.name}.`);
+    } catch(e) {
+      status('Error guardando un archivo.', e.message);
+    }
+  });
+
+  return room;
+}
+
+$('create').addEventListener('click', async () => {
+  if (!selectedFiles.length) return;
+  const roomId = code();
+  setupRoom(roomId, 'sender');
+  $('myCode').textContent = roomId;
+  $('shareBox').classList.remove('hidden');
+  if (!$('sendNow')) {
+    const b = document.createElement('button');
+    b.id = 'sendNow';
+    b.textContent = 'Enviar carpeta ahora';
+    b.disabled = true;
+    b.style.marginTop = '10px';
+    b.addEventListener('click', sendFolder);
+    $('shareBox').appendChild(b);
+  }
+  $('create').disabled = true;
+  status('Código creado. Esperando a tu amigo…', 'Envíale el código de 8 cifras y espera a que se conecte.');
+  try { await navigator.clipboard.writeText(roomId); $('copy').textContent = 'Código copiado'; } catch {}
+});
+
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('myCode').textContent); $('copy').textContent='¡Copiado!'; }
+  catch { status('Copia el código manualmente.', $('myCode').textContent); }
+});
+
+$('join').addEventListener('click', () => {
+  const roomId = $('roomCode').value.trim();
+  if (!/^\d{8}$/.test(roomId)) { status('Código no válido.', 'El código debe tener 8 cifras.'); return; }
+  if (!destination) { status('Primero elige dónde guardar.', 'Pulsa «Elegir dónde guardar» y selecciona una carpeta.'); return; }
+  receivedCount = 0;
+  totalCount = 0;
+  setupRoom(roomId, 'receiver');
+  status('Buscando a tu amigo…', 'Mantén esta página abierta. La conexión puede tardar unos segundos.');
+  $('join').disabled = true;
+});
+
+async function sendFolder() {
+  if (!connectedPeer || sending) return;
+  sending = true;
+  const btn = $('sendNow');
+  btn.disabled = true;
+  totalCount = selectedFiles.length;
+  receivedCount = 0;
+  let completed = 0;
+  const totalBytes = selectedFiles.reduce((n,f)=>n+f.size,0);
+  let sentBytes = 0;
+  status('Enviando carpeta…', `${totalCount} archivos · ${formatSize(totalBytes)}`);
+  try {
+    for (const file of selectedFiles) {
+      const rel = file.webkitRelativePath || file.name;
+      await transferAction.send(file, {
+        target: connectedPeer,
+        metadata: {path: rel, type: file.type || 'application/octet-stream'},
+        onProgress: p => {
+          const overall = totalBytes ? (sentBytes + file.size*p)/totalBytes*100 : 100;
+          progress(overall, `Enviando ${rel} · ${Math.round(p*100)}%`);
+        }
+      });
+      sentBytes += file.size;
+      completed++;
+      progress(totalBytes ? sentBytes/totalBytes*100 : completed/totalCount*100, `Enviados ${completed} de ${totalCount}: ${rel}`);
+    }
+    status('¡Envío terminado!', `${completed} archivos enviados. Tu amigo los está guardando.`);
+  } catch(e) {
+    status('La transferencia se ha interrumpido.', e.message || 'Comprueba la conexión e inténtalo de nuevo.');
+  } finally {
+    sending = false;
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
