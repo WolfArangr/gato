@@ -10079,8 +10079,10 @@ const s=document.createElement('script');s.textContent=t;document.body.appendChi
 {const $=i=>document.getElementById(i),web=/^http/.test(location.protocol),u=location.origin+location.pathname;let pide=null;
 if(web){
  const ya=()=>navigator.standalone||matchMedia('(display-mode:fullscreen),(display-mode:standalone)').matches&&!document.fullscreenElement;
- $('insC').hidden=ya();addEventListener('beforeinstallprompt',e=>{e.preventDefault();pide=e});addEventListener('appinstalled',()=>{$('insC').hidden=true});
- $('ins').onclick=async()=>{if(pide){pide.prompt();await pide.userChoice;pide=null;return}
+ const itch=/(^|\.)itch\.(io|zone)$/.test(location.hostname);
+ $('insC').hidden=!itch&&ya();addEventListener('beforeinstallprompt',e=>{e.preventDefault();pide=e});addEventListener('appinstalled',()=>{$('insC').hidden=true});
+ $('ins').onclick=async()=>{if(itch){window.open('https://gato.red/ahierro','_blank','noopener');$('insP').textContent=window.IDI==='en'?'It installs from gato.red/ahierro. Your saved game stays here: take it with you using the text code.':'Se instala desde gato.red/ahierro. Tu partida se queda aquí: llévatela con el código de texto.';$('insP').hidden=false;$('insP').scrollIntoView({block:'end'});return}
+  if(pide){pide.prompt();await pide.userChoice;pide=null;return}
   const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
   $('insP').textContent=window.IDI==='en'?(ios?'Open this page in Safari, tap Share and choose "Add to Home Screen".':'Open the browser menu (the three dots) and choose "Install app" or "Add to Home screen".'):ios?'Abre esta página en Safari, toca Compartir y elige «Añadir a pantalla de inicio».':'Abre el menú del navegador (los tres puntos) y elige «Instalar aplicación» o «Añadir a pantalla de inicio».';$('insP').hidden=false;$('insP').scrollIntoView({block:'end'})}}
 }
